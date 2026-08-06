@@ -524,7 +524,7 @@ fn lua_image(lua: &Lua) -> LuaResult<LuaTable> {
         let (width, height) = reader.into_dimensions().map_err(|e| {
             mlua::Error::runtime(format!("lua_image: cannot read header of '{path}': {e}"))
         })?;
-        if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        if exceeds_pixel_cap(width, height) {
             return Err(mlua::Error::runtime(format!(
                 "lua_image: image too large to decode ({width}x{height}; limit {MAX_PIXELS} pixels)"
             )));

@@ -210,9 +210,10 @@ assert_eq(sp_img:get_pixel(0, 0), 5, "set_pixel 3-arg R")
 -- pixel access out of bounds must error (no panic noise)
 assert_error("out of bounds", function() img:get_pixel(100, 100) end)
 assert_error("out of bounds", function() img:set_pixel(100, 100, 0, 0, 0) end)
--- single-axis overflow (kills the `||` -> `&&` pixel mutants)
-assert_error("out of bounds", function() img:get_pixel(100, 0) end)
-assert_error("out of bounds", function() img:set_pixel(0, 100, 0, 0, 0) end)
+-- single-axis overflow: use the module's own message prefix, because image's
+-- internal panic also contains "out of bounds" (kills `||` -> `&&` mutants)
+assert_error("lua_image: get_pixel", function() img:get_pixel(100, 0) end)
+assert_error("lua_image: set_pixel", function() img:set_pixel(0, 100, 0, 0, 0) end)
 
 -- color introspection
 assert_eq(img:color_type(), "rgba8", "fixture color type")
@@ -239,6 +240,7 @@ assert_error("out of bounds", function() img:crop(4, 0, 1, 1) end)
 local rotated = img:rotate(90)
 assert_eq(rotated:width(), 4, "rotate90 width")
 assert_eq(rotated:height(), 4, "rotate90 height")
+assert_eq(img:rotate(270):width(), 4, "rotate270 works")
 assert_error("90, 180 or 270", function() img:rotate(45) end)
 
 local flipped = img:flip_horizontal()
