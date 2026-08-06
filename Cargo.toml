@@ -7,7 +7,9 @@ license = "MIT"
 repository = "https://github.com/Nuctori/lua_image"
 
 [lib]
-crate-type = ["cdylib"]
+# rlib lets tests/examples use the crate's Rust API (fixtures); cdylib is
+# the loadable Lua module.
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 mlua = { version = "0.12", features = ["lua54", "module"] }
@@ -21,3 +23,4 @@ image = { version = "0.25", default-features = false, features = [
 
 [dev-dependencies]
 crc32fast = "1"
+libloading = "0.8"

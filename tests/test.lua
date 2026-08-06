@@ -182,14 +182,27 @@ local blur = img:blur(1.0)
 assert_eq(blur:width(), 4, "blur width")
 assert_error("sigma", function() img:blur(-1.0) end)
 
+-- color ops must actually change pixels (not be identities)
+local fresh_c = image.decode(png_data)
+assert_eq(fresh_c:contrast(50.0):to_rgba():byte(1), 0, "contrast pushes low R to 0")
+assert_eq(fresh_c:huerotate(90):to_rgba():byte(1), 40, "huerotate90 pixel R")
+assert(blur:to_rgba():byte(1) ~= fresh_c:to_rgba():byte(1), "blur changes pixels")
+assert_eq(fresh_c:brighten(20):to_rgba():byte(4), 128, "brighten keeps alpha")
+
 -- pixel access
 local pr, pg, pb, pa = img:get_pixel(1, 0)
 assert_eq(pr, 43, "get_pixel R")
 assert_eq(pb, 200, "get_pixel B")
 assert_eq(pa, 255, "get_pixel A")
-img:set_pixel(1, 0, 9, 9, 9, 255)
-local pr2 = img:get_pixel(1, 0)
-assert_eq(pr2, 9, "set_pixel then get_pixel R")
+
+-- set_pixel on a scratch copy so the shared img stays pristine
+local sp_img = image.decode(png_data)
+sp_img:set_pixel(1, 0, 9, 9, 9, 255)
+assert_eq(sp_img:get_pixel(1, 0), 9, "set_pixel then get_pixel R")
+-- 3-arg form defaults alpha to 255
+local sr, sg, sb, sa = sp_img:set_pixel(0, 0, 5, 6, 7)
+assert_eq(sa, 255, "set_pixel default alpha")
+assert_eq(sp_img:get_pixel(0, 0), 5, "set_pixel 3-arg R")
 
 -- pixel access out of bounds must error (no panic noise)
 assert_error("out of bounds", function() img:get_pixel(100, 100) end)
@@ -267,6 +280,13 @@ assert_error("cannot open", function() image.open("tests/does-not-exist.png") en
 assert_error("unsupported output format", function() img:encode("bogus") end)
 assert_error("positive", function() img:resize(0, 0) end)
 assert_error("positive", function() img:crop(0, 0, 0, 0) end)
+assert_error("unrecognized", function() image.probe("garbage bytes") end)
+assert_error("cannot read image header", function()
+  image.probe(png_data:sub(1, 20))
+end)
+assert_error("only supported for jpeg", function()
+  img:encode("webp", { quality = 50 })
+end)
 
 -- ---------------------------------------------------------------------------
 -- Input variants (color spaces, bit depths, shapes)
@@ -289,6 +309,7 @@ assert_eq(odd:width(), 7, "odd width")
 assert_eq(odd:height(), 5, "odd height")
 assert_eq(odd:crop(0, 0, 5, 3):width(), 5, "odd crop width")
 assert_eq(odd:thumbnail(3, 3):width(), 3, "odd thumb width")
+assert_eq(odd:thumbnail(3, 3):height(), 2, "odd thumb height (aspect kept)")
 assert_eq(odd:resize_exact(10, 10):width(), 10, "odd resize_exact width")
 
 local tiny = image.decode(read_file("tests/fixture-tiny.png"))
@@ -303,17 +324,21 @@ assert_eq(wide:width(), 8, "wide width")
 assert_eq(wide:height(), 2, "wide height")
 assert_eq(wide:resize_exact(16, 4):width(), 16, "wide resize_exact width")
 
--- 16-bit input: to_* truncates to the high byte (documented)
+-- 16-bit input: to_* recalibrates to 8-bit via (v+128)/257 rounding
+-- (not high-byte truncation)
 local img16 = image.decode(read_file("tests/fixture-16.png"))
 assert_eq(img16:color_type(), "rgba16", "16-bit color type")
 local b16, w16, h16 = img16:to_rgba()
 assert_eq(w16, 2, "16-bit width")
 assert_eq(h16, 2, "16-bit height")
 assert_eq(#b16, 2 * 2 * 4, "16-bit rgba bytes")
--- pixel(0,0) R = 0x0123 -> high byte 0x01
-assert_eq(b16:byte(1), 0x01, "16-bit truncated to high byte")
--- pixel(1,0) R = 0x1123 -> high byte 0x11
+-- pixel(0,0) R = 0x0123 -> (0x123+128)/257 = 1
+assert_eq(b16:byte(1), 0x01, "16-bit recalibrated R")
+-- pixel(1,0) R = 0x1123 -> (0x1123+128)/257 = 17
 assert_eq(b16:byte(5), 0x11, "16-bit pixel(1,0) R")
+-- pixel(0,1) R = 0x0081 discriminates rounding ((129+128)/257=1)
+-- from high-byte truncation (0x0081>>8=0)
+assert_eq(b16:byte(9), 0x01, "16-bit rounding vs truncation")
 
 -- ---------------------------------------------------------------------------
 -- Metamorphic invariants (transform relations)
@@ -332,9 +357,16 @@ assert_eq(img:rotate(180):rotate(180):to_rgba(), img:to_rgba(),
 -- full-image crop is identity (RGBA)
 assert_eq(img:crop(0, 0, 4, 4):to_rgba(), img:to_rgba(), "full crop is identity")
 
--- rotate90 swaps dimensions; rotate180 keeps them
-assert_eq(img:rotate(90):width(), img:height(), "rotate90 width swap")
-assert_eq(img:rotate(90):height(), img:width(), "rotate90 height swap")
+-- rotate direction: fresh 4x4, pixel (1,0) R=43 moves to (3,1) under a
+-- clockwise rotate90 ((x,y) -> (H-1-y, x)); a rotate180 would put (0,2)
+-- (R=3) there instead, so this discriminates the two
+local fresh_rot = image.decode(png_data):rotate(90)
+assert_eq(fresh_rot:to_rgba():byte((1 * 4 + 3) * 4 + 1), 43, "rotate90 pixel mapping")
+
+-- wide (8x2) rotate90 must swap to 2x8 (square fixtures cannot detect this)
+local wr = wide:rotate(90)
+assert_eq(wr:width(), 2, "wide rotate90 width")
+assert_eq(wr:height(), 8, "wide rotate90 height")
 
 -- flip_h mirrors columns, flip_v mirrors rows: first pixel maps to the
 -- opposite edge
@@ -353,6 +385,21 @@ assert_eq(image.decode(img:encode("tiff")):to_rgba(), img:to_rgba(),
            "tiff lossless round-trip pixels")
 assert_eq(image.decode(img:encode("bmp")):to_rgba(), img:to_rgba(),
            "bmp lossless round-trip pixels")
+assert_eq(image.decode(img:encode("qoi")):to_rgba(), img:to_rgba(),
+           "qoi lossless round-trip")
+local pnm_out = rgb_fix:encode("ppm")
+-- image's PNM encoder emits P7 (PAM) even for rgb8 sources
+assert_eq(pnm_out:sub(1, 2), "P7", "pnm magic (PAM)")
+assert_eq(image.decode(pnm_out):to_rgba(), rgb_fix:to_rgba(),
+           "pnm lossless round-trip")
+assert_eq(img:encode("ico"):sub(1, 4), "\0\0\1\0", "ico magic")
+
+-- webp decode path: fixture.webp is the same pixels as fixture.png
+local webp_img = image.decode(read_file("tests/fixture.webp"))
+assert_eq(webp_img:width(), 4, "webp decode width")
+assert_eq(webp_img:height(), 4, "webp decode height")
+assert_eq(webp_img:to_rgba(), image.decode(png_data):to_rgba(),
+           "webp decode pixels match png source")
 
 -- resize then resize back keeps dimensions (pixels have interpolation error)
 local rr = img:resize_exact(2, 2):resize_exact(4, 4)

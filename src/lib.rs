@@ -7,6 +7,8 @@
 //! Decoding is guarded against pixel-bomb attacks (50 MP limit) and all
 //! failures raise Lua errors prefixed with `lua_image:`.
 
+pub mod fixtures;
+
 use std::io::Cursor;
 
 use image::imageops::FilterType;
