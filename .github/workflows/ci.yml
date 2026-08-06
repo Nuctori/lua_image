@@ -81,17 +81,17 @@ jobs:
       - name: Build
         shell: msys2 {0}
         run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$(cygpath -u "$USERPROFILE")/.cargo/bin:$PATH"
           mingw32-make build
 
       - name: Lua tests
         shell: msys2 {0}
         run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$(cygpath -u "$USERPROFILE")/.cargo/bin:$PATH"
           mingw32-make test
 
       - name: Rust tests
         shell: msys2 {0}
         run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
+          export PATH="$(cygpath -u "$USERPROFILE")/.cargo/bin:$PATH"
           mingw32-make test-rust
