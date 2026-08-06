@@ -10,7 +10,11 @@
 use std::io::Cursor;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{
+    codecs::jpeg::JpegEncoder,
+    codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder},
+    DynamicImage, GenericImage, GenericImageView, ImageFormat, ImageReader,
+};
 use mlua::prelude::*;
 
 /// Decode-bomb guard: a tiny file can declare huge dimensions and balloon
@@ -68,6 +72,39 @@ fn parse_filter(name: &str) -> Result<FilterType, String> {
     }
 }
 
+// Strict encode-parameter validation: a parameter that does not apply to the
+// chosen format is an error, as is any unknown key.
+fn reject_param(params: &LuaTable, name: &str, applies_to: &str) -> Result<(), mlua::Error> {
+    if params.contains_key(name)? {
+        return Err(mlua::Error::runtime(format!(
+            "lua_image: encode parameter '{name}' only applies to {applies_to}"
+        )));
+    }
+    Ok(())
+}
+
+fn reject_unknown_params(params: &LuaTable, allowed: &[&str]) -> Result<(), mlua::Error> {
+    for pair in params.clone().pairs::<mlua::Value, mlua::Value>() {
+        let (key, _) = pair.map_err(|e| {
+            mlua::Error::runtime(format!("lua_image: encode params: {e}"))
+        })?;
+        let key = match key {
+            mlua::Value::String(s) => s.to_string_lossy().to_string(),
+            _ => {
+                return Err(mlua::Error::runtime(
+                    "lua_image: encode param keys must be strings",
+                ));
+            }
+        };
+        if !allowed.contains(&key.as_str()) {
+            return Err(mlua::Error::runtime(format!(
+                "lua_image: unknown encode parameter '{key}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // image handle
 // ---------------------------------------------------------------------------
@@ -91,13 +128,91 @@ impl mlua::UserData for LuaImage {
         methods.add_method("height", |_, this, ()| Ok(this.image.height()));
         methods.add_method("format", |_, this, ()| Ok(format_name(this.format)));
 
-        methods.add_method("encode", |lua, this, format: String| {
+        methods.add_method("encode", |lua, this, (format, params): (String, Option<LuaTable>)| {
             let out_format = parse_output_format(&format)
                 .map_err(mlua::Error::runtime)?;
             let mut out = Vec::new();
-            this.image
-                .write_to(&mut Cursor::new(&mut out), out_format)
-                .map_err(|e| mlua::Error::runtime(format!("lua_image: encode {format}: {e}")))?;
+            match out_format {
+                ImageFormat::Jpeg => {
+                    if let Some(t) = &params {
+                        reject_param(t, "compression", "png")?;
+                        reject_unknown_params(t, &["quality"])?;
+                    }
+                    let quality = match &params {
+                        Some(t) => {
+                            let v: Option<i32> = t.get("quality").map_err(|e| {
+                                mlua::Error::runtime(format!("lua_image: encode param 'quality': {e}"))
+                            })?;
+                            match v {
+                                Some(q) if !(0..=100).contains(&q) => {
+                                    return Err(mlua::Error::runtime(
+                                        "lua_image: encode param 'quality' must be 0-100",
+                                    ));
+                                }
+                                Some(q) => q,
+                                None => 90,
+                            }
+                        }
+                        None => 90,
+                    };
+                    let enc = JpegEncoder::new_with_quality(&mut out, quality as u8);
+                    this.image.write_with_encoder(enc).map_err(|e| {
+                        mlua::Error::runtime(format!("lua_image: encode jpeg: {e}"))
+                    })?;
+                }
+                ImageFormat::Png => {
+                    if let Some(t) = &params {
+                        reject_param(t, "quality", "jpeg")?;
+                        reject_unknown_params(t, &["compression"])?;
+                    }
+                    let compression = match &params {
+                        Some(t) => {
+                            let v: Option<mlua::LuaString> = t.get("compression").map_err(|e| {
+                                mlua::Error::runtime(format!(
+                                    "lua_image: encode param 'compression': {e}"
+                                ))
+                            })?;
+                            match v {
+                                Some(s) => match s.as_bytes().as_ref() {
+                                    b"default" => CompressionType::Default,
+                                    b"fast" => CompressionType::Fast,
+                                    b"best" => CompressionType::Best,
+                                    b"uncompressed" => CompressionType::Uncompressed,
+                                    other => {
+                                        return Err(mlua::Error::runtime(format!(
+                                            "lua_image: encode param 'compression' must be default/fast/best/uncompressed, got '{}'",
+                                            String::from_utf8_lossy(other)
+                                        )));
+                                    }
+                                },
+                                None => CompressionType::Default,
+                            }
+                        }
+                        None => CompressionType::Default,
+                    };
+                    let enc = PngEncoder::new_with_quality(
+                        &mut out,
+                        compression,
+                        PngFilterType::Adaptive,
+                    );
+                    this.image.write_with_encoder(enc).map_err(|e| {
+                        mlua::Error::runtime(format!("lua_image: encode png: {e}"))
+                    })?;
+                }
+                _ => {
+                    // other formats: reject params (they would be silently ignored)
+                    if params.is_some() {
+                        return Err(mlua::Error::runtime(format!(
+                            "lua_image: encode params are only supported for jpeg (quality) and png (compression)"
+                        )));
+                    }
+                    this.image
+                        .write_to(&mut Cursor::new(&mut out), out_format)
+                        .map_err(|e| {
+                            mlua::Error::runtime(format!("lua_image: encode {format}: {e}"))
+                        })?;
+                }
+            }
             lua.create_string(out)
         });
 
@@ -134,6 +249,18 @@ impl mlua::UserData for LuaImage {
                 lua.create_userdata(LuaImage::new(resized, this.format))
             },
         );
+
+        // Aspect-preserving thumbnail (imageops::thumbnail, faster than
+        // resize for large downscales).
+        methods.add_method("thumbnail", |lua, this, (w, h): (u32, u32)| {
+            if w == 0 || h == 0 {
+                return Err(mlua::Error::runtime(
+                    "lua_image: thumbnail dimensions must be positive",
+                ));
+            }
+            let thumb = this.image.thumbnail(w, h);
+            lua.create_userdata(LuaImage::new(thumb, this.format))
+        });
 
         methods.add_method(
             "crop",
@@ -180,6 +307,51 @@ impl mlua::UserData for LuaImage {
             lua.create_userdata(LuaImage::new(flipped, this.format))
         });
 
+        // Color / tone operations (each returns a new Image)
+        methods.add_method("grayscale", |lua, this, ()| {
+            lua.create_userdata(LuaImage::new(this.image.grayscale(), this.format))
+        });
+        methods.add_method("invert", |lua, this, ()| {
+            // DynamicImage::invert is in-place; clone first to stay immutable.
+            let mut img = this.image.clone();
+            img.invert();
+            lua.create_userdata(LuaImage::new(img, this.format))
+        });
+        methods.add_method("brighten", |lua, this, factor: i32| {
+            lua.create_userdata(LuaImage::new(this.image.brighten(factor), this.format))
+        });
+        methods.add_method("contrast", |lua, this, c: f32| {
+            lua.create_userdata(LuaImage::new(
+                this.image.adjust_contrast(c),
+                this.format,
+            ))
+        });
+        methods.add_method("huerotate", |lua, this, deg: i32| {
+            lua.create_userdata(LuaImage::new(this.image.huerotate(deg), this.format))
+        });
+        methods.add_method("blur", |lua, this, sigma: f32| {
+            if sigma < 0.0 {
+                return Err(mlua::Error::runtime(
+                    "lua_image: blur sigma must be >= 0",
+                ));
+            }
+            lua.create_userdata(LuaImage::new(this.image.blur(sigma), this.format))
+        });
+
+        // Pixel access (DynamicImage normalizes every color to RGBA)
+        methods.add_method("get_pixel", |_, this, (x, y): (u32, u32)| {
+            let c = this.image.get_pixel(x, y).0;
+            Ok((c[0] as i64, c[1] as i64, c[2] as i64, c[3] as i64))
+        });
+        methods.add_method_mut(
+            "set_pixel",
+            |_, this, (x, y, r, g, b, a): (u32, u32, u8, u8, u8, Option<u8>)| {
+                let alpha = a.unwrap_or(255);
+                this.image.put_pixel(x, y, image::Rgba([r, g, b, alpha]));
+                Ok((r as i64, g as i64, b as i64, alpha as i64))
+            },
+        );
+
         // Raw pixel access, mirroring lua_webp's forced-colorspace convention:
         // returns `bytes, width, height` (tightly packed, no stride padding).
         methods.add_method("to_rgba", |lua, this, ()| {
@@ -192,6 +364,13 @@ impl mlua::UserData for LuaImage {
             let rgb = this.image.to_rgb8();
             let bytes = lua.create_string(rgb.as_raw())?;
             Ok((bytes, rgb.width(), rgb.height()))
+        });
+
+        // Single-channel luma (grayscale) pixels
+        methods.add_method("to_luma", |lua, this, ()| {
+            let luma = this.image.to_luma8();
+            let bytes = lua.create_string(luma.as_raw())?;
+            Ok((bytes, luma.width(), luma.height()))
         });
     }
 }

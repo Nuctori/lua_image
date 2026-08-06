@@ -100,6 +100,30 @@ assert_eq(qoi_out:sub(1, 4), "qoif", "encode qoi magic")
 local tga_out = img:encode("tga")
 assert(#tga_out > 0, "encode tga non-empty")
 
+-- encode parameters
+local jq_low = img:encode("jpeg", { quality = 10 })
+local jq_high = img:encode("jpeg", { quality = 95 })
+assert_eq(jq_low:byte(1), 0xFF, "jpeg quality low SOI")
+assert(#jq_low < #jq_high, "lower jpeg quality must be smaller")
+assert_error("quality.*0-100", function() img:encode("jpeg", { quality = 200 }) end)
+assert_error("only applies to jpeg", function()
+  img:encode("png", { quality = 50 })
+end)
+assert_error("only applies to png", function()
+  img:encode("jpeg", { compression = "best" })
+end)
+assert_error("unknown encode parameter", function()
+  img:encode("jpeg", { bogus = 1 })
+end)
+
+local png_default = img:encode("png")
+local png_best = img:encode("png", { compression = "best" })
+assert_eq(png_best:sub(1, 8), "\137PNG\r\n\26\n", "png compression magic")
+assert_eq(png_default:sub(1, 8), "\137PNG\r\n\26\n", "png default magic")
+assert_error("default/fast/best", function()
+  img:encode("png", { compression = "bogus" })
+end)
+
 -- ---------------------------------------------------------------------------
 -- transforms
 -- ---------------------------------------------------------------------------
@@ -112,6 +136,46 @@ local lanczos = img:resize(8, 8, "lanczos3")
 assert_eq(lanczos:width(), 8, "resize lanczos3 width")
 
 assert_error("unsupported filter", function() img:resize(2, 2, "bogus") end)
+
+-- thumbnail preserves aspect ratio
+local wide = img:thumbnail(100, 2)  -- 4x4 -> 2x2 (fits height 2)
+assert_eq(wide:width(), 2, "thumbnail width")
+assert_eq(wide:height(), 2, "thumbnail height")
+local tall = img:thumbnail(2, 100)  -- fits width 2
+assert_eq(tall:width(), 2, "thumbnail width (tall)")
+assert_eq(tall:height(), 2, "thumbnail height (tall)")
+assert_error("positive", function() img:thumbnail(0, 0) end)
+
+-- color / tone operations
+local gray = img:grayscale()
+assert_eq(gray:width(), 4, "grayscale width")
+local gray_luma, gw, gh = gray:to_luma()
+assert_eq(#gray_luma, 4 * 4, "to_luma byte count")
+assert_eq(gw, 4, "to_luma width")
+assert_eq(gh, 4, "to_luma height")
+
+local inv = img:invert()
+assert_eq(inv:to_rgba():byte(1), 255 - 3, "invert pixel R")
+local bright = img:brighten(10)
+assert_eq(bright:to_rgba():byte(1), 13, "brighten pixel R")
+local dark = img:brighten(-10)
+assert_eq(dark:to_rgba():byte(1), 0, "brighten negative clamps")
+local contrast = img:contrast(50.0)
+assert_eq(contrast:width(), 4, "contrast width")
+local hue = img:huerotate(90)
+assert_eq(hue:width(), 4, "huerotate width")
+local blur = img:blur(1.0)
+assert_eq(blur:width(), 4, "blur width")
+assert_error("sigma", function() img:blur(-1.0) end)
+
+-- pixel access
+local pr, pg, pb, pa = img:get_pixel(1, 0)
+assert_eq(pr, 43, "get_pixel R")
+assert_eq(pb, 200, "get_pixel B")
+assert_eq(pa, 255, "get_pixel A")
+img:set_pixel(1, 0, 9, 9, 9, 255)
+local pr2 = img:get_pixel(1, 0)
+assert_eq(pr2, 9, "set_pixel then get_pixel R")
 
 local cropped = img:crop(1, 1, 2, 2)
 assert_eq(cropped:width(), 2, "crop width")

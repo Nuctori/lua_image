@@ -90,18 +90,28 @@ local rgb, w, h = img:to_rgb()
 | `image.decode(data)` | `Image` userdata |
 | `image.open(path)` | `Image` userdata |
 | `img:width()` / `img:height()` / `img:format()` | integers / format string |
-| `img:encode(fmt)` | encoded bytes (string) |
+| `img:encode(fmt, params?)` | encoded bytes (string) |
 | `img:save(path, fmt?)` | — (fmt inferred from extension if omitted) |
 | `img:resize(w, h, filter?)` | new `Image` |
+| `img:thumbnail(w, h)` | new `Image` (aspect preserved) |
 | `img:crop(x, y, w, h)` | new `Image` (RGBA) |
 | `img:rotate(deg)` | new `Image` (90/180/270) |
 | `img:flip_horizontal()` / `img:flip_vertical()` | new `Image` |
-| `img:to_rgba()` / `img:to_rgb()` | `bytes, width, height` |
+| `img:grayscale()` / `img:invert()` | new `Image` |
+| `img:brighten(factor)` / `img:contrast(c)` | new `Image` |
+| `img:huerotate(deg)` / `img:blur(sigma)` | new `Image` |
+| `img:get_pixel(x, y)` | `r, g, b, a` |
+| `img:set_pixel(x, y, r, g, b, a?)` | `r, g, b, a` (modifies in place) |
+| `img:to_rgba()` / `img:to_rgb()` / `img:to_luma()` | `bytes, width, height` |
 
 - `filter` is one of `"nearest"`, `"triangle"`, `"catmullrom"`, `"gaussian"`,
   `"lanczos3"` (default `"triangle"`).
 - `fmt` is one of `"png"`, `"jpeg"`/`"jpg"`, `"webp"`, `"gif"`, `"bmp"`,
   `"tiff"`, `"pnm"`/`"ppm"`/`"pgm"`/`"pam"`, `"qoi"`, `"tga"`, `"ico"`.
+- `params` (encode): `{ quality = 0-100 }` for `jpeg` (default 90),
+  `{ compression = "default"|"fast"|"best"|"uncompressed" }` for `png`.
+  A parameter that does not apply to the chosen format, or an unknown key,
+  raises an error.
 - All failures raise Lua errors prefixed with `lua_image:`.
 
 ## Known limitations
