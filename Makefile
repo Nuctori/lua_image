@@ -63,4 +63,7 @@ test-rust: build
 
 clean:
 	$(CARGO) $(CARGO_TOOLCHAIN) clean
-	rm -f tests/fixture.png tests/fixture.jpg tests/fixture.gif tests/fixture.webp
+	rm -f tests/fixture.png tests/fixture.jpg tests/fixture.gif \
+	  tests/fixture.webp tests/fixture-luma.png tests/fixture-rgb.png \
+	  tests/fixture-odd.png tests/fixture-tiny.png tests/fixture-wide.png \
+	  tests/fixture-16.png

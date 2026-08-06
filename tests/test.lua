@@ -268,4 +268,104 @@ assert_error("unsupported output format", function() img:encode("bogus") end)
 assert_error("positive", function() img:resize(0, 0) end)
 assert_error("positive", function() img:crop(0, 0, 0, 0) end)
 
+-- ---------------------------------------------------------------------------
+-- Input variants (color spaces, bit depths, shapes)
+-- ---------------------------------------------------------------------------
+
+local luma = image.decode(read_file("tests/fixture-luma.png"))
+assert_eq(luma:color_type(), "l8", "luma color type")
+assert_eq(luma:has_alpha(), false, "luma no alpha")
+assert_eq(#luma:to_luma(), 4 * 4, "luma byte count")
+assert_eq(luma:to_rgba():byte(1), luma:to_rgba():byte(2), "luma R==G")
+assert_eq(luma:to_rgba():byte(4), 255, "luma alpha is 255")
+
+local rgb_fix = image.decode(read_file("tests/fixture-rgb.png"))
+assert_eq(rgb_fix:color_type(), "rgb8", "rgb color type")
+assert_eq(rgb_fix:has_alpha(), false, "rgb no alpha")
+assert_eq(#rgb_fix:to_rgb(), 4 * 4 * 3, "rgb byte count")
+
+local odd = image.decode(read_file("tests/fixture-odd.png"))
+assert_eq(odd:width(), 7, "odd width")
+assert_eq(odd:height(), 5, "odd height")
+assert_eq(odd:crop(0, 0, 5, 3):width(), 5, "odd crop width")
+assert_eq(odd:thumbnail(3, 3):width(), 3, "odd thumb width")
+assert_eq(odd:resize_exact(10, 10):width(), 10, "odd resize_exact width")
+
+local tiny = image.decode(read_file("tests/fixture-tiny.png"))
+assert_eq(tiny:width(), 1, "tiny width")
+assert_eq(tiny:height(), 1, "tiny height")
+local tr = tiny:get_pixel(0, 0)
+assert_eq(tr, 255, "tiny pixel R")
+assert_eq(tiny:encode("png"):sub(1, 8), "\137PNG\r\n\26\n", "tiny encode png")
+
+local wide = image.decode(read_file("tests/fixture-wide.png"))
+assert_eq(wide:width(), 8, "wide width")
+assert_eq(wide:height(), 2, "wide height")
+assert_eq(wide:resize_exact(16, 4):width(), 16, "wide resize_exact width")
+
+-- 16-bit input: to_* truncates to the high byte (documented)
+local img16 = image.decode(read_file("tests/fixture-16.png"))
+assert_eq(img16:color_type(), "rgba16", "16-bit color type")
+local b16, w16, h16 = img16:to_rgba()
+assert_eq(w16, 2, "16-bit width")
+assert_eq(h16, 2, "16-bit height")
+assert_eq(#b16, 2 * 2 * 4, "16-bit rgba bytes")
+-- pixel(0,0) R = 0x0123 -> high byte 0x01
+assert_eq(b16:byte(1), 0x01, "16-bit truncated to high byte")
+-- pixel(1,0) R = 0x1123 -> high byte 0x11
+assert_eq(b16:byte(5), 0x11, "16-bit pixel(1,0) R")
+
+-- ---------------------------------------------------------------------------
+-- Metamorphic invariants (transform relations)
+-- ---------------------------------------------------------------------------
+
+-- flip_h twice / flip_v twice / rotate90 x4 are identities (pixel-exact)
+assert_eq(img:flip_horizontal():flip_horizontal():to_rgba(), img:to_rgba(),
+           "flip_h twice is identity")
+assert_eq(img:flip_vertical():flip_vertical():to_rgba(), img:to_rgba(),
+           "flip_v twice is identity")
+assert_eq(img:rotate(90):rotate(90):rotate(90):rotate(90):to_rgba(),
+           img:to_rgba(), "rotate90 x4 is identity")
+assert_eq(img:rotate(180):rotate(180):to_rgba(), img:to_rgba(),
+           "rotate180 x2 is identity")
+
+-- full-image crop is identity (RGBA)
+assert_eq(img:crop(0, 0, 4, 4):to_rgba(), img:to_rgba(), "full crop is identity")
+
+-- rotate90 swaps dimensions; rotate180 keeps them
+assert_eq(img:rotate(90):width(), img:height(), "rotate90 width swap")
+assert_eq(img:rotate(90):height(), img:width(), "rotate90 height swap")
+
+-- flip_h mirrors columns, flip_v mirrors rows: first pixel maps to the
+-- opposite edge
+local fl = img:flip_horizontal():to_rgba()
+local orig = img:to_rgba()
+assert_eq(fl:byte(1), orig:byte((4 - 1) * 4 + 1), "flip_h column mirror")
+local fv = img:flip_vertical():to_rgba()
+assert_eq(fv:byte(1), orig:byte((4 - 1) * 4 * 4 + 1), "flip_v row mirror")
+
+-- lossless re-encode round-trips are pixel-exact
+assert_eq(image.decode(img:encode("png")):to_rgba(), img:to_rgba(),
+           "png lossless round-trip pixels")
+assert_eq(image.decode(img:encode("webp")):to_rgba(), img:to_rgba(),
+           "webp lossless round-trip pixels")
+assert_eq(image.decode(img:encode("tiff")):to_rgba(), img:to_rgba(),
+           "tiff lossless round-trip pixels")
+assert_eq(image.decode(img:encode("bmp")):to_rgba(), img:to_rgba(),
+           "bmp lossless round-trip pixels")
+
+-- resize then resize back keeps dimensions (pixels have interpolation error)
+local rr = img:resize_exact(2, 2):resize_exact(4, 4)
+assert_eq(rr:width(), 4, "resize back width")
+assert_eq(rr:height(), 4, "resize back height")
+
+-- resize fit never exceeds the requested box
+local fit_big = img:resize(100, 100)
+assert(fit_big:width() <= 100 and fit_big:height() <= 100, "resize fit box")
+
+-- jpeg round-trip: dimensions preserved, pixels approximate (lossy)
+local jpeg_rt = image.decode(img:encode("jpeg"))
+assert_eq(jpeg_rt:width(), img:width(), "jpeg round-trip width")
+assert_eq(jpeg_rt:height(), img:height(), "jpeg round-trip height")
+
 print("lua_image tests passed")
