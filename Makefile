@@ -35,7 +35,7 @@ CARGO_ARTIFACT := target/release/liblua_image.so
 MODULE := target/release/lua_image.so
 endif
 
-.PHONY: all build test test-rust fixtures clean
+.PHONY: all build test test-rust mutants fixtures clean
 
 all: build
 
@@ -60,6 +60,12 @@ test: build fixtures
 
 test-rust: build
 	$(CARGO) $(CARGO_TOOLCHAIN) test
+
+# Mutation testing: injects code mutants and re-runs the whole Lua suite
+# through tests/lua_tests.rs. Surviving mutants are real coverage gaps.
+# Install once with: cargo install cargo-mutants
+mutants:
+	$(CARGO) $(CARGO_TOOLCHAIN) mutants --file src/lib.rs --no-shuffle
 
 clean:
 	$(CARGO) $(CARGO_TOOLCHAIN) clean

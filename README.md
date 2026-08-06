@@ -50,8 +50,14 @@ pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make \
 ```bash
 make build       # cargo build --release + module symlink
 make test        # regenerate fixtures + run tests/test.lua
-make test-rust   # cargo test (pixel-bomb guard, round-trips)
+make test-rust   # cargo test: Rust unit tests + the full Lua suite
+make mutants     # mutation testing (needs `cargo install cargo-mutants`)
 ```
+
+The Lua suite runs inside `cargo test` too (tests/lua_tests.rs loads the built
+cdylib through the raw Lua C API), which is what makes `make mutants`
+meaningful: every injected mutant is exercised against the full Lua assertion
+set, so a surviving mutant is a genuine coverage gap, not unreached code.
 
 ## Usage
 
