@@ -1,6 +1,10 @@
 # Rust build output
 /target
 
+# cargo-mutants output
+/mutants.out
+/mutants.out.*
+
 # Test fixtures (regenerated via `make fixtures`)
 /tests/fixture.png
 /tests/fixture.jpg

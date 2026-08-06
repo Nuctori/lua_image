@@ -32,26 +32,30 @@ fn lua_suite() {
         "liblua_image.so"
     };
     let module_path = target_dir.join(profile).join(module_file);
-    if !module_path.exists() {
-        // cargo test does not always build the cdylib (only the rlib that
-        // tests link against); in a cargo-mutants scratch tree nothing is
-        // prebuilt, so build it on demand. On Windows the module must link
-        // the MinGW Lua, so select the GNU toolchain via RUSTUP_TOOLCHAIN
-        // (the cargo on PATH is the rustup shim, hence env!("CARGO") is not
-        // usable here).
-        let mut cmd = std::process::Command::new("cargo");
-        if cfg!(target_os = "windows") {
-            cmd.env("RUSTUP_TOOLCHAIN", "stable-x86_64-pc-windows-gnu");
-        }
-        let output = cmd.arg("build").arg("--quiet").output().expect("run cargo build");
-        assert!(
-            output.status.success(),
-            "cargo build for the cdylib failed:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(module_path.exists(), "module still missing: {}", module_path.display());
+    // Always rebuild the cdylib: cargo test builds the rlib (that the test
+    // links) but not necessarily the cdylib, and a stale module from an
+    // earlier build would silently run the un-mutated code — exactly what
+    // mutation testing must catch. Cargo's incremental build makes this
+    // cheap: only a changed src/lib.rs triggers a recompile.
+    let mut cmd = std::process::Command::new("cargo");
+    if cfg!(target_os = "windows") {
+        // the module must link the MinGW Lua; select the GNU toolchain via
+        // RUSTUP_TOOLCHAIN (the cargo on PATH is the rustup shim, hence
+        // env!("CARGO") is not usable here)
+        cmd.env("RUSTUP_TOOLCHAIN", "stable-x86_64-pc-windows-gnu");
     }
+    let output = cmd
+        .arg("build")
+        .arg("--quiet")
+        .output()
+        .expect("run cargo build");
+    assert!(
+        output.status.success(),
+        "cargo build for the cdylib failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(module_path.exists(), "module still missing: {}", module_path.display());
 
     unsafe {
         let state = ffi::luaL_newstate();
