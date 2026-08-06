@@ -489,6 +489,7 @@ dependencies = [
  "image",
  "libloading",
  "mlua",
+ "pkg-config",
 ]
 
 [[package]]
