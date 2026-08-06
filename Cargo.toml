@@ -1,0 +1,23 @@
+[package]
+name = "lua_image"
+version = "0.1.0"
+edition = "2021"
+description = "Lua bindings for the Rust `image` crate (multi-format image decoding/encoding)"
+license = "MIT"
+repository = "https://github.com/Nuctori/lua_image"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mlua = { version = "0.12", features = ["lua54", "module"] }
+# Trimmed feature set: png/jpeg/webp/gif/bmp/tiff/pnm/qoi/tga/ico + rayon
+# (multi-threaded imageops). avif/exr/hdr/ff/dds are excluded: avif drags in
+# the libdav1d C dependency and the rest are niche; add them per project.
+image = { version = "0.25", default-features = false, features = [
+  "png", "jpeg", "webp", "gif", "bmp", "tiff", "pnm", "qoi", "tga", "ico",
+  "rayon",
+] }
+
+[dev-dependencies]
+crc32fast = "1"

@@ -1,0 +1,113 @@
+# lua_image
+
+> English · **[中文文档](README_zh.md)**
+
+`lua_image` 是一个用 Rust 编写的 Lua C 模块，绑定
+[`image`](https://crates.io/crates/image) crate：为 Lua 提供多格式图像解码、
+编码与处理能力。
+
+与社区此前两次尝试不同（`mlua-image` 已停更且内嵌独立 Lua VM；maki 的
+image 模块与其插件宿主深度耦合），本模块**链接宿主 Lua ABI**（module mode，
+绝无双 VM 问题），解码带防像素炸弹保护，并遵循 lua-stb 标准配备测试与 CI。
+
+## 特性
+
+- **decode / probe / open** — PNG、JPEG、GIF、WebP、BMP、TIFF、PNM、QOI、
+  TGA、ICO（字节串或文件）
+- **encode** — PNG、JPEG、WebP（无损）、GIF、BMP、TIFF、PNM、QOI、TGA、ICO
+- **处理** — `resize`（nearest/triangle/catmullrom/gaussian/lanczos3）、
+  `crop`、`rotate`（90/180/270）、`flip_horizontal` / `flip_vertical`
+- **原始像素** — `to_rgba` / `to_rgb` 返回 `bytes, width, height`
+  （与 lua_webp 强制色彩空间约定一致）
+- **防像素炸弹** — 声明超过 5000 万像素的图像在分配内存前被拒绝
+
+## 依赖要求
+
+- Rust（stable，1.88+）— Windows 还需 `x86_64-pc-windows-gnu` 工具链
+- Lua 5.4（开发头文件 + `pkg-config`；可用 `LUA_LIB`/`LUA_LIB_NAME` 覆盖）
+
+安装示例：
+
+```sh
+# Debian / Ubuntu
+sudo apt-get install lua5.4 liblua5.4-dev pkg-config
+
+# macOS (Homebrew)
+brew install lua@5.4 pkgconf
+
+# Windows (MSYS2 / UCRT64) + rustup GNU 工具链
+rustup toolchain install stable-x86_64-pc-windows-gnu
+pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make \
+  mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-lua54
+```
+
+## 构建与测试
+
+```bash
+make build       # cargo build --release + 模块符号链接
+make test        # 重新生成 fixture + 运行 tests/test.lua
+make test-rust   # cargo test（防炸弹、回环）
+```
+
+## 使用示例
+
+```lua
+local image = require "lua_image"
+
+-- 只读头部信息（不解码像素）
+local info = image.probe(raw_bytes)      -- { format="png", width=4, height=4 }
+
+-- 从字节解码或从文件打开
+local img = image.decode(raw_bytes)
+local img = image.open("photo.jpg")
+
+-- 查看与变换
+print(img:width(), img:height(), img:format())
+local thumb = img:resize(256, 256, "lanczos3")
+local cropped = img:crop(10, 10, 200, 200)
+local rotated = img:rotate(90)
+
+-- 编码为字节（或保存文件）
+local png = img:encode("png")
+local webp = img:encode("webp")          -- 无损
+img:save("out.png")
+thumb:save("thumb.jpg", "jpeg")
+
+-- 原始像素：紧凑字节 + 尺寸
+local rgba, w, h = img:to_rgba()
+local rgb, w, h = img:to_rgb()
+```
+
+## API
+
+| 函数 | 返回 |
+|------|------|
+| `image.probe(data)` | `{ format, width, height }` |
+| `image.decode(data)` | `Image` userdata |
+| `image.open(path)` | `Image` userdata |
+| `img:width()` / `img:height()` / `img:format()` | 整数 / 格式字符串 |
+| `img:encode(fmt)` | 编码字节（string） |
+| `img:save(path, fmt?)` | —（省略 fmt 时按扩展名推断） |
+| `img:resize(w, h, filter?)` | 新 `Image` |
+| `img:crop(x, y, w, h)` | 新 `Image`（RGBA） |
+| `img:rotate(deg)` | 新 `Image`（90/180/270） |
+| `img:flip_horizontal()` / `img:flip_vertical()` | 新 `Image` |
+| `img:to_rgba()` / `img:to_rgb()` | `bytes, width, height` |
+
+- `filter` 为 `"nearest"`、`"triangle"`、`"catmullrom"`、`"gaussian"`、
+  `"lanczos3"`（默认 `"triangle"`）。
+- `fmt` 为 `"png"`、`"jpeg"`/`"jpg"`、`"webp"`、`"gif"`、`"bmp"`、`"tiff"`、
+  `"pnm"`/`"ppm"`/`"pgm"`/`"pam"`、`"qoi"`、`"tga"`、`"ico"`。
+- 所有失败抛出带 `lua_image:` 前缀的 Lua 错误。
+
+## 已知限制
+
+- **WebP 编码仅支持无损**（image crate 没有有损 WebP 编码器）；有损 WebP
+  请用 [lua_webp](https://github.com/Nuctori/lua_webp)。
+- 解码在 Lua 线程上同步执行；超大图像会阻塞调用方（50 MP 上限约束最坏情况）。
+- `crop` 输出恒为 RGBA（源无 alpha 时 alpha 为 255）。
+- Lua 字符串与像素数据之间传输需要拷贝。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

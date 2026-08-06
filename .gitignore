@@ -1,0 +1,8 @@
+# Rust build output
+/target
+
+# Test fixtures (regenerated via `make fixtures`)
+/tests/fixture.png
+/tests/fixture.jpg
+/tests/fixture.gif
+/tests/fixture.webp
