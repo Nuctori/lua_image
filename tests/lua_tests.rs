@@ -43,8 +43,14 @@ fn lua_suite() {
         // RUSTUP_TOOLCHAIN (the cargo on PATH is the rustup shim)
         cmd.env("RUSTUP_TOOLCHAIN", "stable-x86_64-pc-windows-gnu");
     }
+    // --profile test reuses the dependency cache from the cargo-mutants build
+    // phase (a plain dev-profile build would recompile everything and make
+    // mutation runs ~5x slower). The test profile still emits the cdylib
+    // into target/debug.
     let output = cmd
         .arg("build")
+        .arg("--profile")
+        .arg("test")
         .arg("--quiet")
         .output()
         .expect("run cargo build for the cdylib");
