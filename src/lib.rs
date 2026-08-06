@@ -23,11 +23,14 @@ use mlua::prelude::*;
 /// into gigabytes of RGBA. 50 MP still covers any real camera photo.
 const MAX_PIXELS: u64 = 50_000_000;
 
-/// Output-size guard for transforms: a resize/thumbnail request beyond the
-/// cap would allocate gigabytes and abort the host (uncatchable), so reject
-/// it up front.
+/// Output-size guard: a request beyond the cap would allocate gigabytes and
+/// abort the host (uncatchable), so reject it up front.
+fn exceeds_pixel_cap(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) > MAX_PIXELS
+}
+
 fn check_output_dims(w: u32, h: u32) -> Result<(), mlua::Error> {
-    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+    if exceeds_pixel_cap(w, h) {
         return Err(mlua::Error::runtime(format!(
             "lua_image: output image too large ({w}x{h}; limit {MAX_PIXELS} pixels)"
         )));
@@ -471,7 +474,7 @@ fn probe_bytes(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), String> {
 
 fn decode_bytes(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat), String> {
     let (format, width, height) = probe_bytes(bytes)?;
-    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+    if exceeds_pixel_cap(width, height) {
         return Err(format!(
             "lua_image: image too large to decode ({width}x{height}; limit {MAX_PIXELS} pixels)"
         ));
@@ -598,5 +601,15 @@ mod tests {
         assert_eq!((w, h), (10000, 10000));
         let err = decode_bytes(&bytes).unwrap_err();
         assert!(err.contains("too large to decode"), "got: {err}");
+    }
+
+    #[test]
+    fn pixel_cap_boundary() {
+        // 50 MP is the exact cap: at the boundary the request is allowed,
+        // one pixel over is rejected. Kills the `*` -> `/`/`+` mutants in
+        // exceeds_pixel_cap (the decoded/open paths share this helper).
+        assert!(!exceeds_pixel_cap(10000, 5000));
+        assert!(exceeds_pixel_cap(10000, 5001));
+        assert!(!exceeds_pixel_cap(1, 1));
     }
 }

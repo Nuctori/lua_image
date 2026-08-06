@@ -145,6 +145,8 @@ assert_eq(exact:height(), 100, "resize_exact height")
 assert_error("too large", function() img:resize(100000, 100000) end)
 assert_error("too large", function() img:thumbnail(100000, 100000) end)
 assert_error("too large", function() img:resize_exact(20000, 20000) end)
+-- the exact 50 MP boundary is covered by the Rust pixel_cap_boundary test
+-- (a real resize at that size would allocate ~800 MB)
 
 local lanczos = img:resize(8, 8, "lanczos3")
 assert_eq(lanczos:width(), 8, "resize lanczos3 width")
@@ -181,6 +183,7 @@ assert_eq(hue:width(), 4, "huerotate width")
 local blur = img:blur(1.0)
 assert_eq(blur:width(), 4, "blur width")
 assert_error("sigma", function() img:blur(-1.0) end)
+assert_eq(img:blur(0.0):width(), 4, "blur(0) is allowed")
 
 -- color ops must actually change pixels (not be identities)
 local fresh_c = image.decode(png_data)
@@ -207,6 +210,9 @@ assert_eq(sp_img:get_pixel(0, 0), 5, "set_pixel 3-arg R")
 -- pixel access out of bounds must error (no panic noise)
 assert_error("out of bounds", function() img:get_pixel(100, 100) end)
 assert_error("out of bounds", function() img:set_pixel(100, 100, 0, 0, 0) end)
+-- single-axis overflow (kills the `||` -> `&&` pixel mutants)
+assert_error("out of bounds", function() img:get_pixel(100, 0) end)
+assert_error("out of bounds", function() img:set_pixel(0, 100, 0, 0, 0) end)
 
 -- color introspection
 assert_eq(img:color_type(), "rgba8", "fixture color type")
@@ -224,6 +230,9 @@ assert_eq(crgba:byte(2), 47, "crop pixel G")
 -- out-of-bounds crops must error (imageops would silently clamp to 0x0)
 assert_error("out of bounds", function() img:crop(10, 10, 2, 2) end)
 assert_error("out of bounds", function() img:crop(0, 0, 100, 100) end)
+-- single-axis overflow (kills the `||` -> `&&` crop mutant)
+assert_error("out of bounds", function() img:crop(3, 0, 2, 2) end)
+assert_error("out of bounds", function() img:crop(0, 3, 2, 2) end)
 
 local rotated = img:rotate(90)
 assert_eq(rotated:width(), 4, "rotate90 width")
@@ -279,6 +288,9 @@ assert_error("bad argument", function() image.decode(true) end)
 assert_error("cannot open", function() image.open("tests/does-not-exist.png") end)
 assert_error("unsupported output format", function() img:encode("bogus") end)
 assert_error("positive", function() img:resize(0, 0) end)
+assert_error("positive", function() img:resize(0, 5) end)
+assert_error("positive", function() img:resize_exact(5, 0) end)
+assert_error("positive", function() img:thumbnail(0, 5) end)
 assert_error("positive", function() img:crop(0, 0, 0, 0) end)
 assert_error("unrecognized", function() image.probe("garbage bytes") end)
 assert_error("cannot read image header", function()
@@ -339,6 +351,16 @@ assert_eq(b16:byte(5), 0x11, "16-bit pixel(1,0) R")
 -- pixel(0,1) R = 0x0081 discriminates rounding ((129+128)/257=1)
 -- from high-byte truncation (0x0081>>8=0)
 assert_eq(b16:byte(9), 0x01, "16-bit rounding vs truncation")
+
+-- remaining color_type arms (kills the deleted-arm mutants)
+assert_eq(image.decode(read_file("tests/fixture-la8.png")):color_type(), "la8",
+           "la8 color type")
+assert_eq(image.decode(read_file("tests/fixture-l16.png")):color_type(), "l16",
+           "l16 color type")
+assert_eq(image.decode(read_file("tests/fixture-la16.png")):color_type(), "la16",
+           "la16 color type")
+assert_eq(image.decode(read_file("tests/fixture-rgb16.png")):color_type(), "rgb16",
+           "rgb16 color type")
 
 -- ---------------------------------------------------------------------------
 -- Metamorphic invariants (transform relations)

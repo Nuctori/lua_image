@@ -12,11 +12,15 @@ use image::{DynamicImage, ImageBuffer, Rgba};
 ///   fixture.gif      - same pixels, GIF
 ///   fixture.webp     - same pixels, lossless WebP
 ///   fixture-luma.png - 4x4 grayscale (L8)
+///   fixture-la8.png  - 4x4 gray+alpha (LA8)
 ///   fixture-rgb.png  - 4x4 RGB (no alpha)
+///   fixture-16.png   - 2x2 16-bit RGBA
+///   fixture-l16.png  - 2x2 16-bit luma (L16)
+///   fixture-la16.png - 2x2 16-bit luma+alpha (LA16)
+///   fixture-rgb16.png- 2x2 16-bit RGB (RGB16)
 ///   fixture-odd.png  - 7x5 odd dimensions
 ///   fixture-tiny.png - 1x1
 ///   fixture-wide.png - 8x2 non-square
-///   fixture-16.png   - 2x2 16-bit RGBA
 ///
 /// The odd RGB values and 128-alpha columns let tests verify round-trips
 /// pixel-exactly; the variants cover color spaces, bit depths and shapes.
@@ -33,7 +37,19 @@ pub fn generate_fixtures(dir: &str) {
     // variants: color spaces, odd dimensions, tiny, non-square
     // (to_luma8 drops alpha -> pure L8; grayscale() would keep it as LA8)
     img.to_luma8().save(path("fixture-luma.png")).expect("write luma");
+    img.to_luma_alpha8().save(path("fixture-la8.png")).expect("write la8");
     img.to_rgb8().save(path("fixture-rgb.png")).expect("write rgb");
+
+    // 16-bit color variants (cover the color_type match arms)
+    DynamicImage::ImageLuma16(img.to_luma16())
+        .save(path("fixture-l16.png"))
+        .expect("write l16");
+    DynamicImage::ImageLumaA16(img.to_luma_alpha16())
+        .save(path("fixture-la16.png"))
+        .expect("write la16");
+    DynamicImage::ImageRgb16(img.to_rgb16())
+        .save(path("fixture-rgb16.png"))
+        .expect("write rgb16");
 
     let mut odd = ImageBuffer::new(7, 5);
     fill(&mut odd, 1);
