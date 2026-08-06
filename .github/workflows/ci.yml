@@ -80,12 +80,18 @@ jobs:
 
       - name: Build
         shell: msys2 {0}
-        run: mingw32-make build
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          mingw32-make build
 
       - name: Lua tests
         shell: msys2 {0}
-        run: mingw32-make test
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          mingw32-make test
 
       - name: Rust tests
         shell: msys2 {0}
-        run: mingw32-make test-rust
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          mingw32-make test-rust
