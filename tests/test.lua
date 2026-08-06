@@ -132,6 +132,20 @@ local small = img:resize(2, 2)
 assert_eq(small:width(), 2, "resize width")
 assert_eq(small:height(), 2, "resize height")
 
+-- resize keeps the aspect ratio (fits inside w x h), resize_exact does not
+local fit = img:resize(3, 100)
+assert_eq(fit:width(), 3, "resize fit width")
+assert_eq(fit:height(), 3, "resize fit height (aspect preserved)")
+local exact = img:resize_exact(3, 100)
+assert_eq(exact:width(), 3, "resize_exact width")
+assert_eq(exact:height(), 100, "resize_exact height")
+
+-- output-size guard: resize/thumbnail beyond the pixel cap must error
+-- (would otherwise OOM-abort the host, uncatchable)
+assert_error("too large", function() img:resize(100000, 100000) end)
+assert_error("too large", function() img:thumbnail(100000, 100000) end)
+assert_error("too large", function() img:resize_exact(20000, 20000) end)
+
 local lanczos = img:resize(8, 8, "lanczos3")
 assert_eq(lanczos:width(), 8, "resize lanczos3 width")
 
@@ -177,6 +191,15 @@ img:set_pixel(1, 0, 9, 9, 9, 255)
 local pr2 = img:get_pixel(1, 0)
 assert_eq(pr2, 9, "set_pixel then get_pixel R")
 
+-- pixel access out of bounds must error (no panic noise)
+assert_error("out of bounds", function() img:get_pixel(100, 100) end)
+assert_error("out of bounds", function() img:set_pixel(100, 100, 0, 0, 0) end)
+
+-- color introspection
+assert_eq(img:color_type(), "rgba8", "fixture color type")
+assert_eq(img:has_alpha(), true, "fixture has alpha")
+assert_eq(image.decode(read_file("tests/fixture.jpg")):color_type(), "rgb8", "jpeg color type")
+
 local cropped = img:crop(1, 1, 2, 2)
 assert_eq(cropped:width(), 2, "crop width")
 assert_eq(cropped:height(), 2, "crop height")
@@ -184,6 +207,10 @@ assert_eq(cropped:height(), 2, "crop height")
 local crgba = cropped:to_rgba()
 assert_eq(crgba:byte(1), 43, "crop pixel R")
 assert_eq(crgba:byte(2), 47, "crop pixel G")
+
+-- out-of-bounds crops must error (imageops would silently clamp to 0x0)
+assert_error("out of bounds", function() img:crop(10, 10, 2, 2) end)
+assert_error("out of bounds", function() img:crop(0, 0, 100, 100) end)
 
 local rotated = img:rotate(90)
 assert_eq(rotated:width(), 4, "rotate90 width")
@@ -213,6 +240,21 @@ assert_eq(opened_jpg:format(), "jpeg", "open jpeg format")
 -- round-trip: open -> encode png -> decode -> same dimensions
 local rt = image.decode(image.open("tests/fixture.gif"):encode("png"))
 assert_eq(rt:width(), 4, "gif round-trip width")
+
+-- save with inferred format and explicit format
+local tmp = os.tmpname() .. ".png"
+img:save(tmp)  -- format inferred from extension
+assert_eq(image.open(tmp):width(), 4, "save inferred format")
+os.remove(tmp)
+local tmp2 = os.tmpname() .. ".png"
+img:save(tmp2, "png")
+assert_eq(image.open(tmp2):width(), 4, "save explicit format")
+os.remove(tmp2)
+
+-- jpeg encoding drops alpha (documented): decode back shows rgb8
+local jpeg_rt = image.decode(img:encode("jpeg"))
+assert_eq(jpeg_rt:color_type(), "rgb8", "jpeg drops alpha (documented)")
+assert_eq(jpeg_rt:has_alpha(), false, "jpeg has no alpha after round-trip")
 
 -- ---------------------------------------------------------------------------
 -- error handling

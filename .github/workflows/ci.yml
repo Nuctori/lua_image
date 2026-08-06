@@ -67,6 +67,9 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
 
+      - name: Install GNU host toolchain (matches Makefile)
+        run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+
       - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
         with:

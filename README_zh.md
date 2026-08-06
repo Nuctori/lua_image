@@ -86,9 +86,11 @@ local rgb, w, h = img:to_rgb()
 | `image.decode(data)` | `Image` userdata |
 | `image.open(path)` | `Image` userdata |
 | `img:width()` / `img:height()` / `img:format()` | 整数 / 格式字符串 |
+| `img:color_type()` / `img:has_alpha()` | `"rgb8"` 等 / 布尔 |
 | `img:encode(fmt, params?)` | 编码字节（string） |
 | `img:save(path, fmt?)` | —（省略 fmt 时按扩展名推断） |
-| `img:resize(w, h, filter?)` | 新 `Image` |
+| `img:resize(w, h, filter?)` | 新 `Image`（保持宽高比，fit 在 w×h 内） |
+| `img:resize_exact(w, h, filter?)` | 新 `Image`（精确尺寸） |
 | `img:thumbnail(w, h)` | 新 `Image`（保持宽高比） |
 | `img:crop(x, y, w, h)` | 新 `Image`（RGBA） |
 | `img:rotate(deg)` | 新 `Image`（90/180/270） |
@@ -113,8 +115,13 @@ local rgb, w, h = img:to_rgb()
 
 - **WebP 编码仅支持无损**（image crate 没有有损 WebP 编码器）；有损 WebP
   请用 [lua_webp](https://github.com/Nuctori/lua_webp)。
-- 解码在 Lua 线程上同步执行；超大图像会阻塞调用方（50 MP 上限约束最坏情况）。
-- `crop` 输出恒为 RGBA（源无 alpha 时 alpha 为 255）。
+- **JPEG 编码会丢弃 alpha**（RGBA → RGB）；需要保留请编码回 PNG。
+- **动画 GIF/WebP 只解码第一帧**（无警告）。
+- **`resize` 保持宽高比**（fit 在 w×h 内）；需要精确尺寸用 `resize_exact`。
+- `crop`/`flip_*` 输出恒为 RGBA8；其他变换保留源色彩/位深。
+  `to_rgba`/`to_rgb`/`to_luma` 会将 16 位源静默截断为 8 位。
+- 所有变换与解码共用 5000 万像素输出上限；超限直接报错，而非 OOM 杀死宿主。
+- 解码与变换在 Lua 线程上同步执行；超大图像会阻塞调用方。
 - Lua 字符串与像素数据之间传输需要拷贝。
 
 ## 许可证

@@ -16,23 +16,28 @@ ifeq ($(OS),Windows_NT)
 CARGO_TOOLCHAIN := +stable-x86_64-pc-windows-gnu
 CARGO_ARTIFACT := target/release/lua_image.dll
 MODULE := target/release/lua_image.dll
+CPATH_SEP := ;
 else ifneq (,$(findstring MINGW,$(UNAME_S)))
 # MSYS2/MinGW environments: uname reports MINGW64_NT-* / MSYS_NT-*.
 CARGO_TOOLCHAIN := +stable-x86_64-pc-windows-gnu
 CARGO_ARTIFACT := target/release/lua_image.dll
 MODULE := target/release/lua_image.dll
+CPATH_SEP := ;
 else ifneq (,$(findstring MSYS,$(UNAME_S)))
 CARGO_TOOLCHAIN := +stable-x86_64-pc-windows-gnu
 CARGO_ARTIFACT := target/release/lua_image.dll
 MODULE := target/release/lua_image.dll
+CPATH_SEP := ;
 else ifneq (,$(findstring Darwin,$(UNAME_S)))
 CARGO_TOOLCHAIN :=
 CARGO_ARTIFACT := target/release/liblua_image.dylib
 MODULE := target/release/lua_image.so
+CPATH_SEP := :
 else
 CARGO_TOOLCHAIN :=
 CARGO_ARTIFACT := target/release/liblua_image.so
 MODULE := target/release/lua_image.so
+CPATH_SEP := :
 endif
 
 .PHONY: all build test test-rust fixtures clean
@@ -53,7 +58,8 @@ fixtures:
 	$(CARGO) $(CARGO_TOOLCHAIN) run --release --example gen_fixtures
 
 test: build fixtures
-	LUA_CPATH='target/release/?.dll;target/release/?.so;./?.so' \
+	# ';;' expands to Lua's default cpath so other modules stay visible.
+	LUA_CPATH='target/release/?.dll$(CPATH_SEP)target/release/?.so$(CPATH_SEP)$(CPATH_SEP)' \
 	  $(LUA_BIN) tests/test.lua
 
 test-rust: build

@@ -21,6 +21,18 @@ use mlua::prelude::*;
 /// into gigabytes of RGBA. 50 MP still covers any real camera photo.
 const MAX_PIXELS: u64 = 50_000_000;
 
+/// Output-size guard for transforms: a resize/thumbnail request beyond the
+/// cap would allocate gigabytes and abort the host (uncatchable), so reject
+/// it up front.
+fn check_output_dims(w: u32, h: u32) -> Result<(), mlua::Error> {
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err(mlua::Error::runtime(format!(
+            "lua_image: output image too large ({w}x{h}; limit {MAX_PIXELS} pixels)"
+        )));
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // format helpers
 // ---------------------------------------------------------------------------
@@ -52,7 +64,7 @@ fn parse_output_format(name: &str) -> Result<ImageFormat, String> {
         "ico" => ImageFormat::Ico,
         other => {
             return Err(format!(
-                "unsupported output format '{other}' (png, jpeg, webp, gif, bmp, tiff, pnm, qoi, tga, ico)"
+                "lua_image: unsupported output format '{other}' (png, jpeg, webp, gif, bmp, tiff, pnm, qoi, tga, ico)"
             ));
         }
     };
@@ -67,7 +79,7 @@ fn parse_filter(name: &str) -> Result<FilterType, String> {
         "gaussian" => Ok(FilterType::Gaussian),
         "lanczos3" => Ok(FilterType::Lanczos3),
         other => Err(format!(
-            "unsupported filter '{other}' (nearest, triangle, catmullrom, gaussian, lanczos3)"
+            "lua_image: unsupported filter '{other}' (nearest, triangle, catmullrom, gaussian, lanczos3)"
         )),
     }
 }
@@ -127,6 +139,23 @@ impl mlua::UserData for LuaImage {
         methods.add_method("width", |_, this, ()| Ok(this.image.width()));
         methods.add_method("height", |_, this, ()| Ok(this.image.height()));
         methods.add_method("format", |_, this, ()| Ok(format_name(this.format)));
+        methods.add_method("color_type", |_, this, ()| {
+            let name = match this.image.color() {
+                image::ColorType::L8 => "l8",
+                image::ColorType::La8 => "la8",
+                image::ColorType::Rgb8 => "rgb8",
+                image::ColorType::Rgba8 => "rgba8",
+                image::ColorType::L16 => "l16",
+                image::ColorType::La16 => "la16",
+                image::ColorType::Rgb16 => "rgb16",
+                image::ColorType::Rgba16 => "rgba16",
+                _ => "other",
+            };
+            Ok(name)
+        });
+        methods.add_method("has_alpha", |_, this, ()| {
+            Ok(this.image.color().has_alpha())
+        });
 
         methods.add_method("encode", |lua, this, (format, params): (String, Option<LuaTable>)| {
             let out_format = parse_output_format(&format)
@@ -241,11 +270,33 @@ impl mlua::UserData for LuaImage {
                         "lua_image: resize dimensions must be positive",
                     ));
                 }
+                check_output_dims(w, h)?;
                 let filter = match filter {
                     Some(f) => parse_filter(&f).map_err(mlua::Error::runtime)?,
                     None => FilterType::Triangle,
                 };
+                // DynamicImage::resize keeps the aspect ratio (fits inside
+                // w x h); use resize_exact for exact dimensions.
                 let resized = this.image.resize(w, h, filter);
+                lua.create_userdata(LuaImage::new(resized, this.format))
+            },
+        );
+
+        // Exact-dimension resize (no aspect preservation).
+        methods.add_method(
+            "resize_exact",
+            |lua, this, (w, h, filter): (u32, u32, Option<String>)| {
+                if w == 0 || h == 0 {
+                    return Err(mlua::Error::runtime(
+                        "lua_image: resize_exact dimensions must be positive",
+                    ));
+                }
+                check_output_dims(w, h)?;
+                let filter = match filter {
+                    Some(f) => parse_filter(&f).map_err(mlua::Error::runtime)?,
+                    None => FilterType::Triangle,
+                };
+                let resized = this.image.resize_exact(w, h, filter);
                 lua.create_userdata(LuaImage::new(resized, this.format))
             },
         );
@@ -258,6 +309,7 @@ impl mlua::UserData for LuaImage {
                     "lua_image: thumbnail dimensions must be positive",
                 ));
             }
+            check_output_dims(w, h)?;
             let thumb = this.image.thumbnail(w, h);
             lua.create_userdata(LuaImage::new(thumb, this.format))
         });
@@ -269,6 +321,17 @@ impl mlua::UserData for LuaImage {
                     return Err(mlua::Error::runtime(
                         "lua_image: crop dimensions must be positive",
                     ));
+                }
+                // imageops::crop silently clamps; reject out-of-bounds crops
+                // instead of producing a 0x0 or truncated image.
+                if u64::from(x) + u64::from(w) > u64::from(this.image.width())
+                    || u64::from(y) + u64::from(h) > u64::from(this.image.height())
+                {
+                    return Err(mlua::Error::runtime(format!(
+                        "lua_image: crop ({x},{y} {w}x{h}) out of bounds for {}x{}",
+                        this.image.width(),
+                        this.image.height()
+                    )));
                 }
                 // crop works on a concrete RGBA buffer; the result is RGBA
                 // (alpha 255 where the source had none).
@@ -340,12 +403,26 @@ impl mlua::UserData for LuaImage {
 
         // Pixel access (DynamicImage normalizes every color to RGBA)
         methods.add_method("get_pixel", |_, this, (x, y): (u32, u32)| {
+            if x >= this.image.width() || y >= this.image.height() {
+                return Err(mlua::Error::runtime(format!(
+                    "lua_image: get_pixel ({x},{y}) out of bounds for {}x{}",
+                    this.image.width(),
+                    this.image.height()
+                )));
+            }
             let c = this.image.get_pixel(x, y).0;
             Ok((c[0] as i64, c[1] as i64, c[2] as i64, c[3] as i64))
         });
         methods.add_method_mut(
             "set_pixel",
             |_, this, (x, y, r, g, b, a): (u32, u32, u8, u8, u8, Option<u8>)| {
+                if x >= this.image.width() || y >= this.image.height() {
+                    return Err(mlua::Error::runtime(format!(
+                        "lua_image: set_pixel ({x},{y}) out of bounds for {}x{}",
+                        this.image.width(),
+                        this.image.height()
+                    )));
+                }
                 let alpha = a.unwrap_or(255);
                 this.image.put_pixel(x, y, image::Rgba([r, g, b, alpha]));
                 Ok((r as i64, g as i64, b as i64, alpha as i64))
@@ -383,10 +460,10 @@ impl mlua::UserData for LuaImage {
 /// decoding the pixels.
 fn probe_bytes(bytes: &[u8]) -> Result<(ImageFormat, u32, u32), String> {
     let format = image::guess_format(bytes)
-        .map_err(|_| "unrecognized image format".to_string())?;
+        .map_err(|_| "lua_image: unrecognized image format".to_string())?;
     let (width, height) = ImageReader::with_format(Cursor::new(bytes), format)
         .into_dimensions()
-        .map_err(|e| format!("cannot read image header: {e}"))?;
+        .map_err(|e| format!("lua_image: cannot read image header: {e}"))?;
     Ok((format, width, height))
 }
 
@@ -394,11 +471,11 @@ fn decode_bytes(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat), String> {
     let (format, width, height) = probe_bytes(bytes)?;
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
         return Err(format!(
-            "image too large to decode ({width}x{height}; limit {MAX_PIXELS} pixels)"
+            "lua_image: image too large to decode ({width}x{height}; limit {MAX_PIXELS} pixels)"
         ));
     }
     let image = image::load_from_memory_with_format(bytes, format)
-        .map_err(|e| format!("cannot decode: {e}"))?;
+        .map_err(|e| format!("lua_image: cannot decode: {e}"))?;
     Ok((image, format))
 }
 

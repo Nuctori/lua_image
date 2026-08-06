@@ -90,9 +90,11 @@ local rgb, w, h = img:to_rgb()
 | `image.decode(data)` | `Image` userdata |
 | `image.open(path)` | `Image` userdata |
 | `img:width()` / `img:height()` / `img:format()` | integers / format string |
+| `img:color_type()` / `img:has_alpha()` | `"rgb8"` etc. / boolean |
 | `img:encode(fmt, params?)` | encoded bytes (string) |
 | `img:save(path, fmt?)` | — (fmt inferred from extension if omitted) |
-| `img:resize(w, h, filter?)` | new `Image` |
+| `img:resize(w, h, filter?)` | new `Image` (aspect preserved, fits inside w×h) |
+| `img:resize_exact(w, h, filter?)` | new `Image` (exact dimensions) |
 | `img:thumbnail(w, h)` | new `Image` (aspect preserved) |
 | `img:crop(x, y, w, h)` | new `Image` (RGBA) |
 | `img:rotate(deg)` | new `Image` (90/180/270) |
@@ -118,9 +120,17 @@ local rgb, w, h = img:to_rgb()
 
 - **WebP encoding is lossless-only** (the `image` crate has no lossy WebP
   encoder); for lossy WebP use [lua_webp](https://github.com/Nuctori/lua_webp).
-- Decoding runs synchronously on the Lua thread; very large images block the
-  caller (a 50 MP cap bounds the worst case).
-- `crop` always produces RGBA (alpha 255 where the source had none).
+- **JPEG encoding drops alpha** (RGBA → RGB); encode back to PNG to keep it.
+- **Animated GIF/WebP decode the first frame only** (no warning).
+- **`resize` keeps the aspect ratio** (fits inside w×h); use `resize_exact`
+  for exact dimensions.
+- `crop`/`flip_*` always produce RGBA8; other transforms keep the source
+  color/bit depth. `to_rgba`/`to_rgb`/`to_luma` silently truncate 16-bit
+  sources to 8-bit.
+- All transforms enforce the same 50 MP output cap as decode; a request
+  beyond it raises an error instead of OOM-aborting the host.
+- Decoding and transforms run synchronously on the Lua thread; very large
+  images block the caller.
 - Lua string ↔ pixel data transfer copies the bytes.
 
 ## License
