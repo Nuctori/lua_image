@@ -47,7 +47,36 @@ pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make \
 make build       # cargo build --release + 模块符号链接
 make test        # 重新生成 fixture + 运行 tests/test.lua
 make test-rust   # cargo test（防炸弹、回环）
+make mutants     # 变异测试（需 `cargo install cargo-mutants`）
 ```
+
+### 测试套件
+
+`tests/test.lua`（约 150 断言）覆盖：
+
+- **probe/decode/open**：格式/尺寸检测、`to_rgba`/`to_rgb`/`to_luma` 像素级
+  输出、色彩变体（L8/LA8/RGB8/RGBA8/16 位）、奇数尺寸、1×1、非方形
+- **编码**：PNG/JPEG/WebP(无损)/GIF/BMP/QOI/TGA 输出、jpeg `quality` 与
+  png `compression` 参数（严格校验）、jpeg 丢 alpha
+- **变换**：resize（fit vs `resize_exact`）、thumbnail 保比例、crop 边界、
+  rotate 90/180/270、flip、颜色操作（灰度/反相/增亮/对比度/色相/模糊）
+- **变形不变量**：flip/rotate 恒等（像素级）、全图 crop 恒等、无损重编码回环
+  （png/webp/tiff/bmp/qoi/pnm 逐像素）、resize 尺寸回环
+- **守卫/错误**：5000 万像素输出上限、分配前像素炸弹拦截、越界 crop/像素访问、
+  save 回环、垃圾/损坏输入
+
+### CI（GitHub Actions）
+
+`.github/workflows/ci.yml` 在每次 push/PR 时运行：
+
+| Job | 运行环境 | 步骤 |
+|-----|----------|------|
+| `linux` | ubuntu-latest | `make build` → `make test` → `make test-rust` |
+| `macos` | macos-latest | 相同（Homebrew lua@5.4，经 `PKG_CONFIG_PATH`/`LUA_BIN`） |
+| `windows` | windows-latest | MSYS2 UCRT64 + GNU Rust 工具链 → `mingw32-make build/test/test-rust` |
+
+所有 job 构建同一份源码；Windows job 验证 GNU 链接路径（MinGW Lua ABI）。
+Rust 单测（像素炸弹守卫、50MP 边界、回环）同样在 `cargo test` 下运行。
 
 ## 使用示例
 

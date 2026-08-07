@@ -59,6 +59,40 @@ cdylib through the raw Lua C API), which is what makes `make mutants`
 meaningful: every injected mutant is exercised against the full Lua assertion
 set, so a surviving mutant is a genuine coverage gap, not unreached code.
 
+### Test suite
+
+`tests/test.lua` (~150 assertions) covers:
+
+- **probe/decode/open**: format/width/height detection, pixel-exact
+  `to_rgba`/`to_rgb`/`to_luma` output, color-type variants (L8/LA8/RGB8/
+  RGBA8/16-bit), odd dimensions, 1×1, non-square shapes
+- **encode**: PNG/JPEG/WebP(lossless)/GIF/BMP/QOI/TGA output, jpeg
+  `quality` and png `compression` parameters (strict validation),
+  alpha-drop on jpeg
+- **transforms**: resize (fit vs `resize_exact`), thumbnail aspect
+  preservation, crop bounds, rotate 90/180/270, flip, color ops
+  (grayscale/invert/brighten/contrast/huerotate/blur)
+- **metamorphic invariants**: flip/rotate identity (pixel-exact), full-crop
+  identity, lossless re-encode round-trips (png/webp/tiff/bmp/qoi/pnm
+  pixel-exact), resize dimension round-trip
+- **guards/errors**: 50 MP output cap (resize/thumbnail), pixel-bomb
+  rejection before allocation, out-of-bounds crop/pixel access, save
+  round-trips, garbage/corrupt input
+
+### CI (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every push/PR:
+
+| Job | Runner | Steps |
+|-----|--------|-------|
+| `linux` | ubuntu-latest | `make build` → `make test` → `make test-rust` |
+| `macos` | macos-latest | same (Homebrew lua@5.4 via `PKG_CONFIG_PATH`/`LUA_BIN`) |
+| `windows` | windows-latest | MSYS2 UCRT64 + GNU Rust toolchain → `mingw32-make build/test/test-rust` |
+
+All jobs build the same source; the Windows job verifies the GNU linker
+path (MinGW Lua ABI). Rust unit tests (pixel-bomb guard, 50 MP boundary,
+round-trips) run under `cargo test` too.
+
 ## Usage
 
 ```lua
