@@ -3,7 +3,7 @@ name = "lua_image"
 version = "0.1.0"
 edition = "2021"
 description = "Lua bindings for the Rust `image` crate (multi-format image decoding/encoding)"
-license = "MIT"
+license-file = "LICENSE"
 repository = "https://github.com/Nuctori/lua_image"
 
 [lib]

@@ -155,4 +155,4 @@ local rgb, w, h = img:to_rgb()
 
 ## 许可证
 
-MIT，见 [LICENSE](LICENSE)。
+MITNC-1.0，见 [LICENSE](LICENSE)。
